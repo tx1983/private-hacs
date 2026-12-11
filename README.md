@@ -54,9 +54,9 @@ Home Assistant `config/custom_components/` directory and restart.
 ### Repositories of several owners
 
 A fine-grained token only covers one owner: you or one organization. To install
-from an organization as well, open **Configure → Tokens for organizations and
-other owners** and add a token for it. Private HACS picks the token by the
-repository's owner and uses the main token for everyone else.
+from an organization as well, add **Private HACS** once more (**Add service**)
+with a token for it. Each service has its own token and its own list of
+repositories.
 
 ## How the token is stored
 

@@ -7,7 +7,7 @@ import voluptuous as vol
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant, ServiceCall
-from homeassistant.exceptions import ConfigEntryAuthFailed
+from homeassistant.exceptions import ConfigEntryAuthFailed, HomeAssistantError
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
@@ -16,7 +16,6 @@ from .const import (
     CONF_FULL_NAME,
     CONF_GITHUB_TOKEN,
     CONF_INTEGRATION_NAME,
-    CONF_OWNER,
     CONF_OWNER_TOKENS,
     CONF_REF,
     CONF_REF_TYPE,
@@ -33,7 +32,7 @@ from .const import (
 from .coordinator import PrivateHacsCoordinator
 from .crypto import TokenDecryptError, async_encrypt_data, async_read_token
 from .github import GitHubAuthError, GitHubClient, GitHubError
-from .manager import PrivateHacsManager, get_manager
+from .manager import PrivateHacsManager, get_manager_tracking, get_managers
 from .store import RepositoryStore
 
 PLATFORMS = [Platform.UPDATE]
@@ -58,32 +57,20 @@ INSTALL_SCHEMA = vol.Schema({vol.Required(CONF_FULL_NAME): cv.string})
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Set up Private HACS from a config entry."""
-    token, owner_tokens, unusable = await _async_load_tokens(hass, entry)
-    session = async_get_clientsession(hass)
-    client = GitHubClient(session, token)
-    owner_clients = {
-        owner: GitHubClient(session, owner_token)
-        for owner, owner_token in owner_tokens.items()
-    }
+    token = await _async_load_token(hass, entry)
+    client = GitHubClient(async_get_clientsession(hass), token)
 
     try:
         await client.verify_token()
     except GitHubAuthError as err:
-        if not owner_clients:
-            raise ConfigEntryAuthFailed("GitHub token rejected") from err
-        # Repositories with a token of their own still work.
-        entry.async_start_reauth(hass)
+        raise ConfigEntryAuthFailed("GitHub token rejected") from err
     except GitHubError as err:
         _LOGGER.warning("GitHub API unavailable at startup: %s", err)
 
-    if unusable:
-        # Only one request can be open; the next one follows after a reload.
-        entry.async_start_reauth(hass, data={CONF_OWNER: unusable[0]})
-
-    store = RepositoryStore(hass)
+    store = RepositoryStore(hass, entry)
     await store.async_load()
 
-    manager = PrivateHacsManager(hass, client, store, owner_clients)
+    manager = PrivateHacsManager(hass, client, store, entry.entry_id)
     coordinator = PrivateHacsCoordinator(hass, entry, manager)
 
     async def on_change() -> None:
@@ -108,38 +95,23 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     return True
 
 
-async def _async_load_tokens(
-    hass: HomeAssistant, entry: ConfigEntry
-) -> tuple[str, dict[str, str], list[str]]:
-    """Return the main token, owners' tokens and owners whose token is unusable.
-
-    Tokens stored in plain text are encrypted where possible.
-    """
+async def _async_load_token(hass: HomeAssistant, entry: ConfigEntry) -> str:
+    """Return the token; encrypt it where possible if it is in plain text."""
     try:
         token = await async_read_token(hass, entry.data)
     except TokenDecryptError as err:
         raise ConfigEntryAuthFailed(str(err)) from err
 
     data = await async_encrypt_data(hass, entry.data)
-    stored: dict[str, dict[str, str]] = {}
-    owner_tokens: dict[str, str] = {}
-    unusable: list[str] = []
-    for owner, owner_data in entry.data.get(CONF_OWNER_TOKENS, {}).items():
-        stored[owner] = owner_data
-        try:
-            owner_tokens[owner] = await async_read_token(hass, owner_data)
-        except TokenDecryptError as err:
-            _LOGGER.warning("Token for %s: %s", owner, err)
-            unusable.append(owner)
-        else:
-            stored[owner] = await async_encrypt_data(hass, owner_data)
-    if stored:
-        data[CONF_OWNER_TOKENS] = stored
-
+    if data.pop(CONF_OWNER_TOKENS, None):
+        _LOGGER.warning(
+            "Tokens of other owners are no longer used and were removed: "
+            "add a Private HACS service for each of them instead"
+        )
     if data != dict(entry.data):
         hass.config_entries.async_update_entry(entry, data=data)
 
-    if any(CONF_GITHUB_TOKEN in item for item in (data, *stored.values())):
+    if CONF_GITHUB_TOKEN in data:
         ir.async_create_issue(
             hass,
             DOMAIN,
@@ -151,12 +123,19 @@ async def _async_load_tokens(
         )
     else:
         ir.async_delete_issue(hass, DOMAIN, ISSUE_TOKEN_UNENCRYPTED)
-    return token, owner_tokens, unusable
+    return token
 
 
 async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     """Clean up when the config entry is removed."""
-    ir.async_delete_issue(hass, DOMAIN, ISSUE_TOKEN_UNENCRYPTED)
+    if entry.unique_id != DOMAIN:
+        await RepositoryStore(hass, entry).async_delete()
+    if not any(
+        CONF_GITHUB_TOKEN in other.data
+        for other in hass.config_entries.async_entries(DOMAIN)
+        if other.entry_id != entry.entry_id
+    ):
+        ir.async_delete_issue(hass, DOMAIN, ISSUE_TOKEN_UNENCRYPTED)
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
@@ -180,18 +159,30 @@ def _register_services(hass: HomeAssistant) -> None:
         return
 
     async def add_repository(call: ServiceCall) -> None:
-        await get_manager(hass).add_repository(
-            full_name_or_url=call.data[CONF_FULL_NAME],
-            ref_type=call.data.get(CONF_REF_TYPE, REF_TYPE_BRANCH),
-            ref=call.data.get(CONF_REF, "main"),
-            integration_name=call.data.get(CONF_INTEGRATION_NAME),
-        )
+        """Add to the first service whose token has access."""
+        first_error: HomeAssistantError | None = None
+        for manager in get_managers(hass):
+            try:
+                await manager.add_repository(
+                    full_name_or_url=call.data[CONF_FULL_NAME],
+                    ref_type=call.data.get(CONF_REF_TYPE, REF_TYPE_BRANCH),
+                    ref=call.data.get(CONF_REF, "main"),
+                    integration_name=call.data.get(CONF_INTEGRATION_NAME),
+                )
+            except HomeAssistantError as err:
+                first_error = first_error or err
+            else:
+                return
+        if first_error:
+            raise first_error
 
     async def remove_repository(call: ServiceCall) -> None:
-        await get_manager(hass).remove_repository(call.data[CONF_FULL_NAME])
+        full_name = call.data[CONF_FULL_NAME]
+        await get_manager_tracking(hass, full_name).remove_repository(full_name)
 
     async def install_or_update(call: ServiceCall) -> None:
-        await get_manager(hass).install_or_update(call.data[CONF_FULL_NAME])
+        full_name = call.data[CONF_FULL_NAME]
+        await get_manager_tracking(hass, full_name).install_or_update(full_name)
 
     hass.services.async_register(
         DOMAIN, SERVICE_ADD_REPOSITORY, add_repository, schema=ADD_REPO_SCHEMA

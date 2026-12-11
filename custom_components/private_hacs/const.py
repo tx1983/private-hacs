@@ -6,9 +6,8 @@ DOMAIN = "private_hacs"
 CONF_GITHUB_TOKEN = "github_token"
 CONF_GITHUB_TOKEN_ENCRYPTED = "github_token_encrypted"
 
-# Extra tokens: {owner in lower case: {one of the two keys above: token}}
+# Version 0.3.0 kept tokens of other owners in the same entry.
 CONF_OWNER_TOKENS = "owner_tokens"
-CONF_OWNER = "owner"
 
 ISSUE_TOKEN_UNENCRYPTED = "token_unencrypted"
 

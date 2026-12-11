@@ -11,6 +11,7 @@ from pathlib import Path
 from homeassistant.components import persistent_notification
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import entity_registry as er
 
 from .const import (
     DOMAIN,
@@ -64,24 +65,15 @@ class PrivateHacsManager:
         hass: HomeAssistant,
         client: GitHubClient,
         store: RepositoryStore,
-        owner_clients: dict[str, GitHubClient] | None = None,
+        entry_id: str,
     ) -> None:
         self.hass = hass
         self.client = client
-        self.owner_clients = owner_clients or {}
+        self.entry_id = entry_id
         self.store = store
         # Called after repositories are added, installed or removed.
         self.on_change: Callable[[], Awaitable[None]] | None = None
         self._install_lock = asyncio.Lock()
-
-    def token_owner(self, full_name: str) -> str | None:
-        """Return the owner whose token is used, None for the main token."""
-        owner = full_name.split("/")[0].lower()
-        return owner if owner in self.owner_clients else None
-
-    def client_for(self, full_name: str) -> GitHubClient:
-        owner = self.token_owner(full_name)
-        return self.owner_clients[owner] if owner else self.client
 
     async def _changed(self) -> None:
         if self.on_change is not None:
@@ -118,16 +110,25 @@ class PrivateHacsManager:
 
         if self.store.get(full_name):
             raise HomeAssistantError(f"{full_name} is already tracked")
+        registry = er.async_get(self.hass)
+        entity_id = registry.async_get_entity_id("update", DOMAIN, full_name.lower())
+        if (
+            entity_id
+            and registry.entities[entity_id].config_entry_id != self.entry_id
+        ):
+            raise HomeAssistantError(
+                f"{full_name} is already tracked by another Private HACS service"
+            )
 
         try:
-            await self.client_for(full_name).get_repo(full_name)
+            await self.client.get_repo(full_name)
         except GitHubNotFoundError as err:
             raise HomeAssistantError(
                 f"Cannot access {full_name} on GitHub: repository not found "
                 "or your token has no access to it. If you're using a "
                 "fine-grained PAT, make sure this repository is in its "
                 "'Repository access' list. If it belongs to an organization, "
-                "add a token for that organization in the Private HACS options."
+                "add another Private HACS service with a token for it."
             ) from err
         except GitHubError as err:
             raise HomeAssistantError(
@@ -171,21 +172,21 @@ class PrivateHacsManager:
         """Look up what the tracked ref points to now."""
         ref = repo.ref
         if repo.ref_type == REF_TYPE_RELEASE:
-            release = await self.client_for(repo.full_name).get_latest_release(repo.full_name)
+            release = await self.client.get_latest_release(repo.full_name)
             ref = release.get("tag_name") if release else None
         if not ref:
             raise GitHubNotFoundError(
                 f"No {repo.ref_type} to install in {repo.full_name}"
             )
 
-        sha = await self.client_for(repo.full_name).get_commit_sha(repo.full_name, ref)
+        sha = await self.client.get_commit_sha(repo.full_name, ref)
         label = (
             ref if repo.ref_type in (REF_TYPE_RELEASE, REF_TYPE_TAG) else sha[:7]
         )
         tree = None
         if repo.integration_name and sha != repo.installed_sha:
             # The commit may not touch the integration itself.
-            tree = await self.client_for(repo.full_name).get_integration_tree(
+            tree = await self.client.get_integration_tree(
                 repo.full_name, repo.integration_name, sha
             )
         return RemoteVersion(label, sha, tree)
@@ -220,7 +221,7 @@ class PrivateHacsManager:
             return False
 
         try:
-            tarball = await self.client_for(repo.full_name).download_tarball(
+            tarball = await self.client.download_tarball(
                 repo.full_name, remote.sha
             )
         except GitHubError as err:
@@ -241,7 +242,7 @@ class PrivateHacsManager:
         tree = remote.tree
         if tree is None:
             try:
-                tree = await self.client_for(repo.full_name).get_integration_tree(
+                tree = await self.client.get_integration_tree(
                     repo.full_name, integration_name, remote.sha
                 )
             except GitHubError as err:
@@ -284,9 +285,28 @@ def _ensure_dir(path: Path) -> None:
     path.mkdir(parents=True, exist_ok=True)
 
 
-def get_manager(hass: HomeAssistant) -> PrivateHacsManager:
-    """Return the manager for the (single) configured Private HACS entry."""
-    domain_data = hass.data.get(DOMAIN, {})
-    if not domain_data:
+def get_managers(hass: HomeAssistant) -> list[PrivateHacsManager]:
+    """Return the managers of all loaded entries."""
+    managers = [data["manager"] for data in hass.data.get(DOMAIN, {}).values()]
+    if not managers:
         raise HomeAssistantError("Private HACS is not configured")
-    return next(iter(domain_data.values()))["manager"]
+    return managers
+
+
+def get_manager(hass: HomeAssistant, entry_id: str) -> PrivateHacsManager:
+    """Return the manager of one entry."""
+    try:
+        return hass.data[DOMAIN][entry_id]["manager"]
+    except KeyError as err:
+        raise HomeAssistantError("This Private HACS service is not loaded") from err
+
+
+def get_manager_tracking(
+    hass: HomeAssistant, full_name_or_url: str
+) -> PrivateHacsManager:
+    """Return the manager that tracks a repository."""
+    full_name = PrivateHacsManager.parse_repo_input(full_name_or_url)
+    for manager in get_managers(hass):
+        if manager.store.get(full_name):
+            return manager
+    raise HomeAssistantError(f"{full_name} is not tracked")

@@ -3,18 +3,25 @@ from __future__ import annotations
 
 from typing import Any
 
+from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.storage import Store
 
-from .const import STORAGE_KEY, STORAGE_VERSION
+from .const import DOMAIN, STORAGE_KEY, STORAGE_VERSION
 from .repository import Repository
 
 
 class RepositoryStore:
     """Wraps HA's Store with a list[Repository] view."""
 
-    def __init__(self, hass: HomeAssistant) -> None:
-        self._store: Store = Store(hass, STORAGE_VERSION, STORAGE_KEY)
+    def __init__(self, hass: HomeAssistant, entry: ConfigEntry) -> None:
+        # The first entry keeps the file from when there could only be one.
+        key = (
+            STORAGE_KEY
+            if entry.unique_id == DOMAIN
+            else f"{STORAGE_KEY}.{entry.entry_id}"
+        )
+        self._store: Store = Store(hass, STORAGE_VERSION, key)
         self._repos: dict[str, Repository] = {}
         self._loaded = False
 
@@ -36,6 +43,10 @@ class RepositoryStore:
         await self._store.async_save(
             {"repositories": [r.to_dict() for r in self._repos.values()]}
         )
+
+    async def async_delete(self) -> None:
+        """Delete the file."""
+        await self._store.async_remove()
 
     def all(self) -> list[Repository]:
         return list(self._repos.values())

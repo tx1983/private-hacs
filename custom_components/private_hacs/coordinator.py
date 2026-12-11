@@ -6,9 +6,10 @@ from datetime import timedelta
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
-from .const import CONF_OWNER, DOMAIN
+from .const import DOMAIN
 from .github import GitHubAuthError, GitHubError, GitHubForbiddenError
 from .manager import PrivateHacsManager, RemoteVersion
 
@@ -44,12 +45,7 @@ class PrivateHacsCoordinator(DataUpdateCoordinator[dict[str, RemoteVersion]]):
                 # Rate limit or no access to this one repository.
                 errors.append(f"{repo.full_name}: {err}")
             except GitHubAuthError as err:
-                # Other repositories may use another token: keep going.
-                errors.append(f"{repo.full_name}: {err}")
-                owner = self.manager.token_owner(repo.full_name)
-                self.config_entry.async_start_reauth(
-                    self.hass, data={CONF_OWNER: owner} if owner else None
-                )
+                raise ConfigEntryAuthFailed(str(err)) from err
             except GitHubError as err:
                 errors.append(f"{repo.full_name}: {err}")
 
