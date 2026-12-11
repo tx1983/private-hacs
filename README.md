@@ -51,6 +51,13 @@ Home Assistant `config/custom_components/` directory and restart.
    access**, select the repos you want to install.
 3. Paste the token.
 
+### Repositories of several owners
+
+A fine-grained token only covers one owner: you or one organization. To install
+from an organization as well, open **Configure → Tokens for organizations and
+other owners** and add a token for it. Private HACS picks the token by the
+repository's owner and uses the main token for everyone else.
+
 ## How the token is stored
 
 **On Home Assistant OS** (and other Supervisor-managed installations) the token

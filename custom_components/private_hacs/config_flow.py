@@ -6,6 +6,7 @@ The options flow ("Configure" button) is the day-to-day UI for managing repos.
 from __future__ import annotations
 
 import logging
+import re
 from typing import Any
 
 import voluptuous as vol
@@ -15,7 +16,7 @@ from homeassistant.config_entries import (
     ConfigFlowResult,
     OptionsFlow,
 )
-from homeassistant.core import callback
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.selector import (
@@ -32,6 +33,8 @@ from .const import (
     CONF_FULL_NAME,
     CONF_GITHUB_TOKEN,
     CONF_INTEGRATION_NAME,
+    CONF_OWNER,
+    CONF_OWNER_TOKENS,
     CONF_REF,
     CONF_REF_TYPE,
     DOMAIN,
@@ -52,6 +55,33 @@ TOKEN_URL = (
     "&contents=read"
 )
 TOKEN_PLACEHOLDERS = {"token_url": TOKEN_URL}
+
+_OWNER_RE = re.compile(
+    r"^(?:(?:https?://)?(?:www\.)?github\.com/|@)?"
+    r"(?P<owner>[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)/?$"
+)
+
+_TOKEN_SELECTOR = TextSelector(TextSelectorConfig(type=TextSelectorType.PASSWORD))
+
+
+async def _token_error(hass: HomeAssistant, token: str) -> str | None:
+    """Return the form error for a token GitHub does not accept."""
+    try:
+        await GitHubClient(async_get_clientsession(hass), token).verify_token()
+    except GitHubAuthError:
+        return "invalid_auth"
+    except GitHubError:
+        return "cannot_connect"
+    return None
+
+
+async def _data_with_owner_token(
+    hass: HomeAssistant, entry: ConfigEntry, owner: str, token: str
+) -> dict[str, Any]:
+    """Return entry data with the owner's token added or replaced."""
+    owner_tokens = dict(entry.data.get(CONF_OWNER_TOKENS, {}))
+    owner_tokens[owner] = await async_data_with_token(hass, token)
+    return {**entry.data, CONF_OWNER_TOKENS: owner_tokens}
 
 
 class PrivateHacsConfigFlow(ConfigFlow, domain=DOMAIN):
@@ -100,7 +130,38 @@ class PrivateHacsConfigFlow(ConfigFlow, domain=DOMAIN):
     async def async_step_reauth(
         self, entry_data: dict[str, Any]
     ) -> ConfigFlowResult:
+        owner = entry_data.get(CONF_OWNER)
+        if owner in self._get_reauth_entry().data.get(CONF_OWNER_TOKENS, {}):
+            self._owner: str = owner
+            return await self.async_step_reauth_owner()
         return await self.async_step_reauth_confirm()
+
+    async def async_step_reauth_owner(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Replace the token of one owner."""
+        errors: dict[str, str] = {}
+        entry = self._get_reauth_entry()
+        if user_input is not None:
+            token = user_input[CONF_GITHUB_TOKEN].strip()
+            if error := await _token_error(self.hass, token):
+                errors["base"] = error
+            else:
+                return self.async_update_reload_and_abort(
+                    entry,
+                    data=await _data_with_owner_token(
+                        self.hass, entry, self._owner, token
+                    ),
+                )
+        return self.async_show_form(
+            step_id="reauth_owner",
+            data_schema=vol.Schema({vol.Required(CONF_GITHUB_TOKEN): _TOKEN_SELECTOR}),
+            errors=errors,
+            description_placeholders={
+                "owner": self._owner,
+                "token_url": f"{TOKEN_URL}&target_name={self._owner}",
+            },
+        )
 
     async def async_step_reauth_confirm(
         self, user_input: dict[str, Any] | None = None
@@ -157,6 +218,7 @@ class PrivateHacsOptionsFlow(OptionsFlow):
                 "add_repository",
                 "manage_repository",
                 "update_token",
+                "owner_tokens",
             ],
         )
 
@@ -393,6 +455,89 @@ class PrivateHacsOptionsFlow(OptionsFlow):
             errors=errors,
             description_placeholders=TOKEN_PLACEHOLDERS,
         )
+
+    # --- Tokens of other owners ---------------------------------------------
+
+    async def async_step_owner_tokens(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        owners = sorted(self.config_entry.data.get(CONF_OWNER_TOKENS, {}))
+        options = ["set_owner_token"]
+        if owners:
+            options.append("remove_owner_token")
+        return self.async_show_menu(
+            step_id="owner_tokens",
+            menu_options=options,
+            description_placeholders={"owners": ", ".join(owners) or "—"},
+        )
+
+    async def async_step_set_owner_token(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            match = _OWNER_RE.match(user_input[CONF_OWNER].strip())
+            token = user_input[CONF_GITHUB_TOKEN].strip()
+            if not match:
+                errors[CONF_OWNER] = "invalid_owner"
+            elif error := await _token_error(self.hass, token):
+                errors["base"] = error
+            else:
+                return await self._save_and_reload(
+                    await _data_with_owner_token(
+                        self.hass,
+                        self.config_entry,
+                        match["owner"].lower(),
+                        token,
+                    )
+                )
+        schema = vol.Schema(
+            {
+                vol.Required(
+                    CONF_OWNER, default=(user_input or {}).get(CONF_OWNER, "")
+                ): str,
+                vol.Required(CONF_GITHUB_TOKEN): _TOKEN_SELECTOR,
+            }
+        )
+        return self.async_show_form(
+            step_id="set_owner_token",
+            data_schema=schema,
+            errors=errors,
+            description_placeholders=TOKEN_PLACEHOLDERS,
+        )
+
+    async def async_step_remove_owner_token(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        owner_tokens = dict(self.config_entry.data.get(CONF_OWNER_TOKENS, {}))
+        if user_input is not None:
+            owner_tokens.pop(user_input[CONF_OWNER], None)
+            return await self._save_and_reload(
+                {
+                    **{
+                        key: value
+                        for key, value in self.config_entry.data.items()
+                        if key != CONF_OWNER_TOKENS
+                    },
+                    **({CONF_OWNER_TOKENS: owner_tokens} if owner_tokens else {}),
+                }
+            )
+        schema = vol.Schema(
+            {
+                vol.Required(CONF_OWNER): SelectSelector(
+                    SelectSelectorConfig(
+                        options=sorted(owner_tokens),
+                        mode=SelectSelectorMode.DROPDOWN,
+                    )
+                )
+            }
+        )
+        return self.async_show_form(step_id="remove_owner_token", data_schema=schema)
+
+    async def _save_and_reload(self, data: dict[str, Any]) -> ConfigFlowResult:
+        self.hass.config_entries.async_update_entry(self.config_entry, data=data)
+        await self.hass.config_entries.async_reload(self.config_entry.entry_id)
+        return self.async_create_entry(title="", data={})
 
 
 def _repo_label(repo) -> str:

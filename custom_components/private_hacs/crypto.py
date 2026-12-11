@@ -132,3 +132,29 @@ async def async_data_with_token(
     else:
         new_data[CONF_GITHUB_TOKEN_ENCRYPTED] = encrypt_token(machine_id, token)
     return new_data
+
+
+async def async_read_token(hass: HomeAssistant, data: Mapping[str, Any]) -> str:
+    """Return the token from data written by async_data_with_token."""
+    encrypted: str | None = data.get(CONF_GITHUB_TOKEN_ENCRYPTED)
+    if encrypted is not None:
+        machine_id = await async_get_machine_id(hass)
+        if machine_id is None:
+            raise TokenDecryptError(
+                "The machine-id needed to decrypt the GitHub token is unavailable"
+            )
+        return decrypt_token(machine_id, encrypted)
+
+    plaintext: str | None = data.get(CONF_GITHUB_TOKEN)
+    if not plaintext:
+        raise TokenDecryptError("No GitHub token is stored")
+    return plaintext
+
+
+async def async_encrypt_data(
+    hass: HomeAssistant, data: Mapping[str, Any]
+) -> dict[str, Any]:
+    """Return data with a plaintext token encrypted, where possible."""
+    if CONF_GITHUB_TOKEN in data:
+        return await async_data_with_token(hass, data[CONF_GITHUB_TOKEN], data)
+    return dict(data)

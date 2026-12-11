@@ -14,6 +14,13 @@
         "data": {
           "github_token": "GitHub token"
         }
+      },
+      "reauth_owner": {
+        "title": "GitHub token for {owner}",
+        "description": "The GitHub token for **{owner}** needs to be entered again: GitHub rejected it, or it cannot be decrypted on this machine.\n\n[Create a fine-grained token on GitHub]({token_url}). Check that **Resource owner** is **{owner}**, and under **Repository access** select the repositories you want to install.",
+        "data": {
+          "github_token": "GitHub token"
+        }
       }
     },
     "error": {
@@ -33,7 +40,8 @@
         "menu_options": {
           "add_repository": "Add a private repository",
           "manage_repository": "Manage / install / update a tracked repository",
-          "update_token": "Update the GitHub token"
+          "update_token": "Update the GitHub token",
+          "owner_tokens": "Tokens for organizations and other owners"
         }
       },
       "add_repository": {
@@ -71,6 +79,29 @@
         "data": {
           "github_token": "GitHub token"
         }
+      },
+      "owner_tokens": {
+        "title": "Tokens for other owners",
+        "description": "A fine-grained token only covers one owner: you or one organization. Repositories of the owners listed here use their own token; all others use the main one.\n\nTokens are set for: {owners}",
+        "menu_options": {
+          "set_owner_token": "Add or replace a token",
+          "remove_owner_token": "Remove a token"
+        }
+      },
+      "set_owner_token": {
+        "title": "Token for another owner",
+        "description": "[Create a fine-grained token on GitHub]({token_url}). In **Resource owner** choose the organization, and under **Repository access** select the repositories you want to install. The organization may have to approve the token before it works.",
+        "data": {
+          "owner": "Organization or user",
+          "github_token": "GitHub token"
+        }
+      },
+      "remove_owner_token": {
+        "title": "Remove a token",
+        "description": "Repositories of this owner will use the main token.",
+        "data": {
+          "owner": "Organization or user"
+        }
       }
     },
     "error": {
@@ -78,7 +109,8 @@
       "cannot_connect": "Could not reach GitHub.",
       "add_failed": "Could not add the repository: {detail}",
       "install_failed": "Repository was added but install failed: {detail}",
-      "action_failed": "Action failed: {detail}"
+      "action_failed": "Action failed: {detail}",
+      "invalid_owner": "Enter the name of a GitHub organization or user, without a repository."
     },
     "abort": {
       "no_repositories": "No repositories are tracked yet. Add one first.",

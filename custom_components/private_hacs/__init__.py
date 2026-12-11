@@ -15,8 +15,9 @@ from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from .const import (
     CONF_FULL_NAME,
     CONF_GITHUB_TOKEN,
-    CONF_GITHUB_TOKEN_ENCRYPTED,
     CONF_INTEGRATION_NAME,
+    CONF_OWNER,
+    CONF_OWNER_TOKENS,
     CONF_REF,
     CONF_REF_TYPE,
     DOCUMENTATION_URL,
@@ -30,12 +31,7 @@ from .const import (
     VALID_REF_TYPES,
 )
 from .coordinator import PrivateHacsCoordinator
-from .crypto import (
-    TokenDecryptError,
-    async_data_with_token,
-    async_get_machine_id,
-    decrypt_token,
-)
+from .crypto import TokenDecryptError, async_encrypt_data, async_read_token
 from .github import GitHubAuthError, GitHubClient, GitHubError
 from .manager import PrivateHacsManager, get_manager
 from .store import RepositoryStore
@@ -62,21 +58,32 @@ INSTALL_SCHEMA = vol.Schema({vol.Required(CONF_FULL_NAME): cv.string})
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Set up Private HACS from a config entry."""
-    token = await _async_load_token(hass, entry)
+    token, owner_tokens, unusable = await _async_load_tokens(hass, entry)
     session = async_get_clientsession(hass)
     client = GitHubClient(session, token)
+    owner_clients = {
+        owner: GitHubClient(session, owner_token)
+        for owner, owner_token in owner_tokens.items()
+    }
 
     try:
         await client.verify_token()
     except GitHubAuthError as err:
-        raise ConfigEntryAuthFailed("GitHub token rejected") from err
+        if not owner_clients:
+            raise ConfigEntryAuthFailed("GitHub token rejected") from err
+        # Repositories with a token of their own still work.
+        entry.async_start_reauth(hass)
     except GitHubError as err:
         _LOGGER.warning("GitHub API unavailable at startup: %s", err)
+
+    if unusable:
+        # Only one request can be open; the next one follows after a reload.
+        entry.async_start_reauth(hass, data={CONF_OWNER: unusable[0]})
 
     store = RepositoryStore(hass)
     await store.async_load()
 
-    manager = PrivateHacsManager(hass, client, store)
+    manager = PrivateHacsManager(hass, client, store, owner_clients)
     coordinator = PrivateHacsCoordinator(hass, entry, manager)
 
     async def on_change() -> None:
@@ -101,31 +108,38 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     return True
 
 
-async def _async_load_token(hass: HomeAssistant, entry: ConfigEntry) -> str:
-    """Return the GitHub token, encrypting a plaintext one where possible."""
-    encrypted: str | None = entry.data.get(CONF_GITHUB_TOKEN_ENCRYPTED)
-    if encrypted is not None:
-        machine_id = await async_get_machine_id(hass)
-        if machine_id is None:
-            raise ConfigEntryAuthFailed(
-                "The machine-id needed to decrypt the GitHub token is unavailable"
-            )
+async def _async_load_tokens(
+    hass: HomeAssistant, entry: ConfigEntry
+) -> tuple[str, dict[str, str], list[str]]:
+    """Return the main token, owners' tokens and owners whose token is unusable.
+
+    Tokens stored in plain text are encrypted where possible.
+    """
+    try:
+        token = await async_read_token(hass, entry.data)
+    except TokenDecryptError as err:
+        raise ConfigEntryAuthFailed(str(err)) from err
+
+    data = await async_encrypt_data(hass, entry.data)
+    stored: dict[str, dict[str, str]] = {}
+    owner_tokens: dict[str, str] = {}
+    unusable: list[str] = []
+    for owner, owner_data in entry.data.get(CONF_OWNER_TOKENS, {}).items():
+        stored[owner] = owner_data
         try:
-            token = decrypt_token(machine_id, encrypted)
+            owner_tokens[owner] = await async_read_token(hass, owner_data)
         except TokenDecryptError as err:
-            raise ConfigEntryAuthFailed(str(err)) from err
-        ir.async_delete_issue(hass, DOMAIN, ISSUE_TOKEN_UNENCRYPTED)
-        return token
+            _LOGGER.warning("Token for %s: %s", owner, err)
+            unusable.append(owner)
+        else:
+            stored[owner] = await async_encrypt_data(hass, owner_data)
+    if stored:
+        data[CONF_OWNER_TOKENS] = stored
 
-    plaintext: str | None = entry.data.get(CONF_GITHUB_TOKEN)
-    if not plaintext:
-        raise ConfigEntryAuthFailed("No GitHub token is stored")
-
-    data = await async_data_with_token(hass, plaintext, entry.data)
-    if CONF_GITHUB_TOKEN_ENCRYPTED in data:
+    if data != dict(entry.data):
         hass.config_entries.async_update_entry(entry, data=data)
-        ir.async_delete_issue(hass, DOMAIN, ISSUE_TOKEN_UNENCRYPTED)
-    else:
+
+    if any(CONF_GITHUB_TOKEN in item for item in (data, *stored.values())):
         ir.async_create_issue(
             hass,
             DOMAIN,
@@ -135,7 +149,9 @@ async def _async_load_token(hass: HomeAssistant, entry: ConfigEntry) -> str:
             translation_key=ISSUE_TOKEN_UNENCRYPTED,
             learn_more_url=f"{DOCUMENTATION_URL}#how-the-token-is-stored",
         )
-    return plaintext
+    else:
+        ir.async_delete_issue(hass, DOMAIN, ISSUE_TOKEN_UNENCRYPTED)
+    return token, owner_tokens, unusable
 
 
 async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
