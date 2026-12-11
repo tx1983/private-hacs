@@ -32,7 +32,7 @@ scope. This is integrations only.
 ### Recommended: install via HACS
 
 1. In Home Assistant, open **HACS → Integrations → ⋮ → Custom repositories**.
-2. Add `https://github.com/pestevez/private-hacs` as an **Integration**
+2. Add `https://github.com/tx1983/private-hacs` as an **Integration**
    category.
 3. Click **Install** on the new "Private HACS" entry, then **restart Home
    Assistant**.
@@ -45,12 +45,34 @@ Home Assistant `config/custom_components/` directory and restart.
 ## First-time setup
 
 1. **Settings → Devices & services → Add integration → "Private HACS"**.
-2. Paste a GitHub Personal Access Token. Either works:
-   - **Classic** PAT with the `repo` scope, or
-   - **Fine-grained** PAT scoped to the specific repos you want to install,
-     with **Repository permissions → Contents: Read-only**.
+2. Create a **fine-grained** GitHub token with
+   [this pre-filled link](https://github.com/settings/personal-access-tokens/new?name=Private+HACS&description=Read-only+access+for+Home+Assistant&contents=read)
+   (**Repository permissions → Contents: Read-only**). Under **Repository
+   access**, select the repos you want to install.
+3. Paste the token.
 
-   The token is stored in Home Assistant's encrypted config-entry store.
+## How the token is stored
+
+**On Home Assistant OS** (and other Supervisor-managed installations) the token
+is encrypted with AES-GCM. The key is derived from the host's
+`/etc/machine-id` and is never written anywhere.
+
+- **Protected:** a Home Assistant backup or a copy of `/config` does not
+  contain the key, so the token cannot be read from it.
+- **Not protected:** any code running on the same machine — other custom
+  integrations, for example — can read the machine-id and decrypt the token.
+- **After a hardware change or an OS reinstall** the key is different, so Home
+  Assistant will ask you to enter the token again. Your tracked repositories
+  are kept.
+
+**On other installations** (a plain container, a Python environment) there is no
+suitable machine-bound key, so the token is stored in plain text and Home
+Assistant shows a warning under **Settings → System → Repairs**.
+
+A token saved by version 0.1.0 is encrypted automatically after the upgrade, but
+backups made before that still contain it in plain text. To make them useless,
+create a new token, enter it under **Configure → Update the GitHub token**, and
+revoke the old one on GitHub.
 
 ## Adding a private repository (UI)
 

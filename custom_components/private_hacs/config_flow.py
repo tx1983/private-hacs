@@ -9,7 +9,6 @@ import logging
 from typing import Any
 
 import voluptuous as vol
-
 from homeassistant.config_entries import (
     ConfigEntry,
     ConfigFlow,
@@ -40,19 +39,19 @@ from .const import (
     REF_TYPE_RELEASE,
     VALID_REF_TYPES,
 )
+from .crypto import async_data_with_token
 from .github import GitHubAuthError, GitHubClient, GitHubError
 from .manager import get_manager
 
 _LOGGER = logging.getLogger(__name__)
 
-CLASSIC_PAT_URL = (
-    "https://github.com/settings/tokens/new?scopes=repo&description=Private+HACS"
+TOKEN_URL = (
+    "https://github.com/settings/personal-access-tokens/new"
+    "?name=Private+HACS"
+    "&description=Read-only+access+for+Home+Assistant"
+    "&contents=read"
 )
-FINE_GRAINED_PAT_URL = "https://github.com/settings/personal-access-tokens/new"
-TOKEN_PLACEHOLDERS = {
-    "classic_url": CLASSIC_PAT_URL,
-    "fine_url": FINE_GRAINED_PAT_URL,
-}
+TOKEN_PLACEHOLDERS = {"token_url": TOKEN_URL}
 
 
 class PrivateHacsConfigFlow(ConfigFlow, domain=DOMAIN):
@@ -81,7 +80,7 @@ class PrivateHacsConfigFlow(ConfigFlow, domain=DOMAIN):
             else:
                 return self.async_create_entry(
                     title=f"Private HACS ({user.get('login', 'github')})",
-                    data={CONF_GITHUB_TOKEN: token},
+                    data=await async_data_with_token(self.hass, token),
                 )
 
         schema = vol.Schema(
@@ -120,7 +119,10 @@ class PrivateHacsConfigFlow(ConfigFlow, domain=DOMAIN):
                 errors["base"] = "cannot_connect"
             else:
                 return self.async_update_reload_and_abort(
-                    entry, data={**entry.data, CONF_GITHUB_TOKEN: token}
+                    entry,
+                    data=await async_data_with_token(
+                        self.hass, token, entry.data
+                    ),
                 )
 
         schema = vol.Schema(
@@ -366,7 +368,9 @@ class PrivateHacsOptionsFlow(OptionsFlow):
             else:
                 self.hass.config_entries.async_update_entry(
                     self.config_entry,
-                    data={**self.config_entry.data, CONF_GITHUB_TOKEN: token},
+                    data=await async_data_with_token(
+                        self.hass, token, self.config_entry.data
+                    ),
                 )
                 await self.hass.config_entries.async_reload(
                     self.config_entry.entry_id
@@ -381,7 +385,10 @@ class PrivateHacsOptionsFlow(OptionsFlow):
             }
         )
         return self.async_show_form(
-            step_id="update_token", data_schema=schema, errors=errors
+            step_id="update_token",
+            data_schema=schema,
+            errors=errors,
+            description_placeholders=TOKEN_PLACEHOLDERS,
         )
 
 

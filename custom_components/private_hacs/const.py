@@ -4,6 +4,9 @@ from __future__ import annotations
 DOMAIN = "private_hacs"
 
 CONF_GITHUB_TOKEN = "github_token"
+CONF_GITHUB_TOKEN_ENCRYPTED = "github_token_encrypted"
+
+ISSUE_TOKEN_UNENCRYPTED = "token_unencrypted"
 
 # Per-repo config keys
 CONF_FULL_NAME = "full_name"
@@ -25,6 +28,8 @@ VALID_REF_TYPES = (
 
 STORAGE_KEY = f"{DOMAIN}.repositories"
 STORAGE_VERSION = 1
+
+DOCUMENTATION_URL = "https://github.com/tx1983/private-hacs"
 
 GITHUB_API_BASE = "https://api.github.com"
 USER_AGENT = "private-hacs"

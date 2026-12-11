@@ -1,13 +1,14 @@
 {
   "domain": "private_hacs",
   "name": "Private HACS",
+  "after_dependencies": ["hassio"],
   "codeowners": ["@pestevez"],
   "config_flow": true,
   "dependencies": ["http"],
-  "documentation": "https://github.com/pestevez/private-hacs",
+  "documentation": "https://github.com/tx1983/private-hacs",
   "integration_type": "service",
   "iot_class": "cloud_polling",
-  "issue_tracker": "https://github.com/pestevez/private-hacs/issues",
+  "issue_tracker": "https://github.com/tx1983/private-hacs/issues",
   "requirements": [],
-  "version": "0.1.0"
+  "version": "0.2.0"
 }

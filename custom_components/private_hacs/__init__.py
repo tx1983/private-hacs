@@ -4,26 +4,35 @@ from __future__ import annotations
 import logging
 
 import voluptuous as vol
-
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, ServiceCall
 from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
 from .const import (
     CONF_FULL_NAME,
     CONF_GITHUB_TOKEN,
+    CONF_GITHUB_TOKEN_ENCRYPTED,
     CONF_INTEGRATION_NAME,
     CONF_REF,
     CONF_REF_TYPE,
+    DOCUMENTATION_URL,
     DOMAIN,
+    ISSUE_TOKEN_UNENCRYPTED,
     REF_TYPE_BRANCH,
     SERVICE_ADD_REPOSITORY,
     SERVICE_INSTALL,
     SERVICE_REMOVE_REPOSITORY,
     SERVICE_UPDATE,
     VALID_REF_TYPES,
+)
+from .crypto import (
+    TokenDecryptError,
+    async_data_with_token,
+    async_get_machine_id,
+    decrypt_token,
 )
 from .github import GitHubAuthError, GitHubClient, GitHubError
 from .manager import PrivateHacsManager, get_manager
@@ -49,7 +58,7 @@ INSTALL_SCHEMA = vol.Schema({vol.Required(CONF_FULL_NAME): cv.string})
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Set up Private HACS from a config entry."""
-    token: str = entry.data[CONF_GITHUB_TOKEN]
+    token = await _async_load_token(hass, entry)
     session = async_get_clientsession(hass)
     client = GitHubClient(session, token)
 
@@ -73,6 +82,48 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     _register_services(hass)
     return True
+
+
+async def _async_load_token(hass: HomeAssistant, entry: ConfigEntry) -> str:
+    """Return the GitHub token, encrypting a plaintext one where possible."""
+    encrypted: str | None = entry.data.get(CONF_GITHUB_TOKEN_ENCRYPTED)
+    if encrypted is not None:
+        machine_id = await async_get_machine_id(hass)
+        if machine_id is None:
+            raise ConfigEntryAuthFailed(
+                "The machine-id needed to decrypt the GitHub token is unavailable"
+            )
+        try:
+            token = decrypt_token(machine_id, encrypted)
+        except TokenDecryptError as err:
+            raise ConfigEntryAuthFailed(str(err)) from err
+        ir.async_delete_issue(hass, DOMAIN, ISSUE_TOKEN_UNENCRYPTED)
+        return token
+
+    plaintext: str | None = entry.data.get(CONF_GITHUB_TOKEN)
+    if not plaintext:
+        raise ConfigEntryAuthFailed("No GitHub token is stored")
+
+    data = await async_data_with_token(hass, plaintext, entry.data)
+    if CONF_GITHUB_TOKEN_ENCRYPTED in data:
+        hass.config_entries.async_update_entry(entry, data=data)
+        ir.async_delete_issue(hass, DOMAIN, ISSUE_TOKEN_UNENCRYPTED)
+    else:
+        ir.async_create_issue(
+            hass,
+            DOMAIN,
+            ISSUE_TOKEN_UNENCRYPTED,
+            is_fixable=False,
+            severity=ir.IssueSeverity.WARNING,
+            translation_key=ISSUE_TOKEN_UNENCRYPTED,
+            learn_more_url=f"{DOCUMENTATION_URL}#how-the-token-is-stored",
+        )
+    return plaintext
+
+
+async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Clean up when the config entry is removed."""
+    ir.async_delete_issue(hass, DOMAIN, ISSUE_TOKEN_UNENCRYPTED)
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
