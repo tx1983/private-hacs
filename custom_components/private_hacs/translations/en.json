@@ -81,7 +81,8 @@
       "action_failed": "Action failed: {detail}"
     },
     "abort": {
-      "no_repositories": "No repositories are tracked yet. Add one first."
+      "no_repositories": "No repositories are tracked yet. Add one first.",
+      "up_to_date": "This repository is already up to date. Nothing was installed."
     }
   },
   "services": {
@@ -99,7 +100,7 @@
     },
     "update": {
       "name": "Update",
-      "description": "Re-install a tracked repository at its current ref."
+      "description": "Re-install a tracked repository if it has changed on GitHub."
     }
   },
   "issues": {

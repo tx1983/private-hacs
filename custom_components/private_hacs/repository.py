@@ -17,6 +17,8 @@ class Repository:
     integration_name: str | None = None
     installed_version: str | None = None
     installed_sha: str | None = None
+    # Git tree hash of the installed folder: same hash, same files.
+    installed_tree: str | None = None
 
     @property
     def key(self) -> str:

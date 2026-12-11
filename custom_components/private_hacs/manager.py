@@ -1,8 +1,11 @@
 """Repository management — shared by services and the OptionsFlow."""
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
 from pathlib import Path
 
 from homeassistant.components import persistent_notification
@@ -38,6 +41,21 @@ _REPO_URL_RE = re.compile(
 )
 
 
+@dataclass(frozen=True)
+class RemoteVersion:
+    """What a repository's tracked ref points to on GitHub."""
+
+    label: str
+    sha: str
+    tree: str | None = None
+
+    def is_installed(self, repo: Repository) -> bool:
+        """Whether the installed files are the same as these."""
+        if self.sha == repo.installed_sha:
+            return True
+        return self.tree is not None and self.tree == repo.installed_tree
+
+
 class PrivateHacsManager:
     """Operations on the repository registry + custom_components/ directory."""
 
@@ -50,6 +68,13 @@ class PrivateHacsManager:
         self.hass = hass
         self.client = client
         self.store = store
+        # Called after repositories are added, installed or removed.
+        self.on_change: Callable[[], Awaitable[None]] | None = None
+        self._install_lock = asyncio.Lock()
+
+    async def _changed(self) -> None:
+        if self.on_change is not None:
+            await self.on_change()
 
     @property
     def _custom_components_dir(self) -> Path:
@@ -105,6 +130,7 @@ class PrivateHacsManager:
         )
         self.store.upsert(repo)
         await self.store.async_save()
+        await self._changed()
         return repo
 
     async def remove_repository(
@@ -127,26 +153,65 @@ class PrivateHacsManager:
 
         self.store.remove(full_name)
         await self.store.async_save()
+        await self._changed()
 
-    async def install_or_update(self, full_name_or_url: str) -> Repository:
+    async def get_remote_version(self, repo: Repository) -> RemoteVersion:
+        """Look up what the tracked ref points to now."""
+        ref = repo.ref
+        if repo.ref_type == REF_TYPE_RELEASE:
+            release = await self.client.get_latest_release(repo.full_name)
+            ref = release.get("tag_name") if release else None
+        if not ref:
+            raise GitHubNotFoundError(
+                f"No {repo.ref_type} to install in {repo.full_name}"
+            )
+
+        sha = await self.client.get_commit_sha(repo.full_name, ref)
+        label = (
+            ref if repo.ref_type in (REF_TYPE_RELEASE, REF_TYPE_TAG) else sha[:7]
+        )
+        tree = None
+        if repo.integration_name and sha != repo.installed_sha:
+            # The commit may not touch the integration itself.
+            tree = await self.client.get_integration_tree(
+                repo.full_name, repo.integration_name, sha
+            )
+        return RemoteVersion(label, sha, tree)
+
+    async def install_or_update(self, full_name_or_url: str) -> bool:
+        """Install the tracked ref; return False if it is already installed."""
+        async with self._install_lock:
+            return await self._install_or_update(full_name_or_url)
+
+    async def _install_or_update(self, full_name_or_url: str) -> bool:
         full_name = self.parse_repo_input(full_name_or_url)
         repo = self.store.get(full_name)
         if not repo:
             raise HomeAssistantError(f"{full_name} is not tracked")
 
-        ref = await self._resolve_ref(repo)
-        if not ref:
+        try:
+            remote = await self.get_remote_version(repo)
+        except GitHubError as err:
             raise HomeAssistantError(
-                f"Could not resolve ref for {full_name} "
-                f"({repo.ref_type}={repo.ref!r})"
+                f"Could not check {full_name} on GitHub: {err}"
+            ) from err
+
+        dest_root = self._custom_components_dir
+        if (
+            repo.integration_name
+            and remote.is_installed(repo)
+            and await self.hass.async_add_executor_job(
+                (dest_root / repo.integration_name / "manifest.json").is_file
             )
+        ):
+            _LOGGER.debug("%s is already up to date", full_name)
+            return False
 
         try:
-            tarball = await self.client.download_tarball(repo.full_name, ref)
+            tarball = await self.client.download_tarball(repo.full_name, remote.sha)
         except GitHubError as err:
             raise HomeAssistantError(f"Download failed: {err}") from err
 
-        dest_root = self._custom_components_dir
         await self.hass.async_add_executor_job(_ensure_dir, dest_root)
 
         try:
@@ -159,13 +224,22 @@ class PrivateHacsManager:
         except InstallerError as err:
             raise HomeAssistantError(f"Install failed: {err}") from err
 
+        tree = remote.tree
+        if tree is None:
+            try:
+                tree = await self.client.get_integration_tree(
+                    repo.full_name, integration_name, remote.sha
+                )
+            except GitHubError as err:
+                _LOGGER.debug("No tree hash for %s: %s", full_name, err)
+
         repo.integration_name = integration_name
-        repo.installed_sha = await self._commit_for_ref(repo, ref)
-        repo.installed_version = (
-            ref if repo.ref_type != REF_TYPE_COMMIT else ref[:7]
-        )
+        repo.installed_sha = remote.sha
+        repo.installed_tree = tree
+        repo.installed_version = remote.label
         self.store.upsert(repo)
         await self.store.async_save()
+        await self._changed()
 
         _LOGGER.info(
             "Installed %s into custom_components/%s — restart HA to load",
@@ -189,24 +263,7 @@ class PrivateHacsManager:
             notification_id=f"{DOMAIN}_pending_restart_{integration_name}",
         )
 
-        return repo
-
-    async def _resolve_ref(self, repo: Repository) -> str | None:
-        if repo.ref_type == REF_TYPE_RELEASE:
-            release = await self.client.get_latest_release(repo.full_name)
-            return release.get("tag_name") if release else None
-        if repo.ref_type in (REF_TYPE_TAG, REF_TYPE_BRANCH, REF_TYPE_COMMIT):
-            return repo.ref
-        return None
-
-    async def _commit_for_ref(self, repo: Repository, ref: str) -> str | None:
-        if repo.ref_type == REF_TYPE_BRANCH:
-            return await self.client.get_branch_commit(repo.full_name, ref)
-        if repo.ref_type in (REF_TYPE_RELEASE, REF_TYPE_TAG):
-            return await self.client.get_tag_commit(repo.full_name, ref)
-        if repo.ref_type == REF_TYPE_COMMIT:
-            return ref
-        return None
+        return True
 
 
 def _ensure_dir(path: Path) -> None:

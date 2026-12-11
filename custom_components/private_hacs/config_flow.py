@@ -279,15 +279,18 @@ class PrivateHacsOptionsFlow(OptionsFlow):
 
         if user_input is not None:
             action = user_input["action"]
+            installed = False
             try:
                 if action == "install_or_update":
-                    await manager.install_or_update(full_name)
+                    installed = await manager.install_or_update(full_name)
                 elif action == "remove":
                     await manager.remove_repository(full_name)
             except HomeAssistantError as err:
                 errors["base"] = "action_failed"
                 self._error_detail = str(err)
             else:
+                if action == "install_or_update" and not installed:
+                    return self.async_abort(reason="up_to_date")
                 if action == "install_or_update":
                     self._installed_repo_name = full_name
                     return await self.async_step_installed_confirmation()

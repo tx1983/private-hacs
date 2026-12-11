@@ -5,6 +5,7 @@ import logging
 
 import voluptuous as vol
 from homeassistant.config_entries import ConfigEntry
+from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant, ServiceCall
 from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers import config_validation as cv
@@ -28,6 +29,7 @@ from .const import (
     SERVICE_UPDATE,
     VALID_REF_TYPES,
 )
+from .coordinator import PrivateHacsCoordinator
 from .crypto import (
     TokenDecryptError,
     async_data_with_token,
@@ -37,6 +39,8 @@ from .crypto import (
 from .github import GitHubAuthError, GitHubClient, GitHubError
 from .manager import PrivateHacsManager, get_manager
 from .store import RepositoryStore
+
+PLATFORMS = [Platform.UPDATE]
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -73,12 +77,25 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     await store.async_load()
 
     manager = PrivateHacsManager(hass, client, store)
+    coordinator = PrivateHacsCoordinator(hass, entry, manager)
+
+    async def on_change() -> None:
+        await coordinator.async_refresh()
+        coordinator.async_update_listeners()
+
+    manager.on_change = on_change
 
     hass.data.setdefault(DOMAIN, {})[entry.entry_id] = {
         "client": client,
         "store": store,
         "manager": manager,
+        "coordinator": coordinator,
     }
+
+    # Not async_config_entry_first_refresh: repositories can be managed even
+    # if GitHub cannot be reached right now.
+    await coordinator.async_refresh()
+    await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 
     _register_services(hass)
     return True
@@ -127,6 +144,8 @@ async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+    if not await hass.config_entries.async_unload_platforms(entry, PLATFORMS):
+        return False
     hass.data.get(DOMAIN, {}).pop(entry.entry_id, None)
     if not hass.data.get(DOMAIN):
         for svc in (

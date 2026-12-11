@@ -66,8 +66,8 @@ install:
 update:
   name: Update
   description: >-
-    Re-install a tracked repository at its current ref (typically picking up
-    a new release or branch HEAD). Restart Home Assistant after running.
+    Re-install a tracked repository if its current ref has changed on GitHub
+    (a new release or branch HEAD); otherwise do nothing. Restart Home Assistant after running.
   fields:
     full_name:
       name: Repository

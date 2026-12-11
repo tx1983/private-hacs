@@ -18,10 +18,10 @@ integration.
 - Authenticated GitHub access via a Personal Access Token, so private repos work.
 - Track a repo by **latest release**, a specific **tag**, a **branch** (e.g.
   `main`), or a pinned **commit SHA**.
-- **No background polling** — Private HACS never reaches out to GitHub on its
-  own. Updates happen when you click **Install / update**, on your schedule.
-  Designed for repos you control yourself, where you already know when there's
-  something new to pull.
+- **Update entities** — each tracked repo is checked every 6 hours and shows up
+  among Home Assistant's updates when its integration has changed. Commits that
+  do not touch the integration's folder are ignored. Nothing is installed
+  unless you (or your automation) ask for it.
 - Path-traversal-safe tarball extraction.
 
 Themes, frontend cards, AppDaemon apps, and other HACS categories are out of
@@ -94,15 +94,15 @@ revoke the old one on GitHub.
 **Settings → Devices & services → Private HACS → Configure → "Manage…"**
 lets you pick a tracked repo and:
 
-- **Install / update** — re-download the configured ref and overwrite the
-  installed files. This is also how you pick up a new release: push to the
+- **Install / update** — if the configured ref has changed, download it and
+  overwrite the installed files. This is also how you pick up a new release: push to the
   upstream repo, then click here. Restart Home Assistant afterwards to load
   the new code.
 - **Remove** — delete the integration from `custom_components/` and stop
   tracking it.
 
-There is no background polling. Private HACS only contacts GitHub when you
-explicitly add, install, or update a repo.
+If nothing has changed since the last install, **Install / update** does
+nothing.
 
 ## Service API (optional)
 
