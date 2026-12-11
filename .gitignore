@@ -32,6 +32,3 @@ secrets.yaml
 
 # Local Docker test harness state (HA's persistent config dir)
 .test-config/
-
-# Claude Code session state
-.claude/
