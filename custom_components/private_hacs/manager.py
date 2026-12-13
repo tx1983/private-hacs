@@ -304,7 +304,7 @@ class PrivateHacsManager:
             DOMAIN,
             f"pending_restart_{integration_name}",
             is_fixable=True,
-            is_persistent=True,
+            is_persistent=False,
             severity=ir.IssueSeverity.WARNING,
             translation_key="pending_restart",
             translation_placeholders={

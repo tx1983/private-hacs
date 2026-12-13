@@ -57,6 +57,7 @@ INSTALL_SCHEMA = vol.Schema({vol.Required(CONF_FULL_NAME): cv.string})
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Set up Private HACS from a config entry."""
+    _clear_restart_issues_once(hass)
     token = await _async_load_token(hass, entry)
     client = GitHubClient(async_get_clientsession(hass), token)
 
@@ -93,6 +94,17 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     _register_services(hass)
     return True
+
+
+def _clear_restart_issues_once(hass: HomeAssistant) -> None:
+    # Older versions stored these as persistent, so they outlived the restart they asked for.
+    flag = f"{DOMAIN}_restart_issues_cleared"
+    if hass.data.get(flag):
+        return
+    hass.data[flag] = True
+    for domain, issue_id in list(ir.async_get(hass).issues):
+        if domain == DOMAIN and issue_id.startswith("pending_restart_"):
+            ir.async_delete_issue(hass, DOMAIN, issue_id)
 
 
 async def _async_load_token(hass: HomeAssistant, entry: ConfigEntry) -> str:
