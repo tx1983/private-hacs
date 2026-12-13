@@ -5,7 +5,7 @@ import asyncio
 import logging
 import re
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from homeassistant.components import persistent_notification
@@ -19,6 +19,7 @@ from .const import (
     REF_TYPE_COMMIT,
     REF_TYPE_RELEASE,
     REF_TYPE_TAG,
+    VALID_REF_TYPES,
 )
 from .github import GitHubClient, GitHubError, GitHubNotFoundError
 from .installer import (
@@ -145,6 +146,38 @@ class PrivateHacsManager:
         await self.store.async_save()
         await self._changed()
         return repo
+
+    async def set_ref(
+        self, full_name_or_url: str, ref_type: str, ref: str | None
+    ) -> Repository:
+        """Track another branch, tag, commit or the latest release."""
+        full_name = self.parse_repo_input(full_name_or_url)
+        repo = self.store.get(full_name)
+        if not repo:
+            raise HomeAssistantError(f"{full_name} is not tracked")
+        if ref_type not in VALID_REF_TYPES:
+            raise HomeAssistantError(f"Unknown ref type: {ref_type!r}")
+        ref = (ref or "").strip() or None
+        if ref_type != REF_TYPE_RELEASE and not ref:
+            raise HomeAssistantError(
+                f"A ref is required when ref_type is '{ref_type}'"
+            )
+        changed = replace(repo, ref_type=ref_type, ref=ref)
+        try:
+            # Fail here, not at the next update check, if it does not exist.
+            await self.get_remote_version(changed)
+        except GitHubNotFoundError as err:
+            raise HomeAssistantError(
+                f"{ref or 'A release'} not found in {full_name}"
+            ) from err
+        except GitHubError as err:
+            raise HomeAssistantError(
+                f"Cannot check {full_name} on GitHub: {err}"
+            ) from err
+        self.store.upsert(changed)
+        await self.store.async_save()
+        await self._changed()
+        return changed
 
     async def remove_repository(
         self, full_name_or_url: str, *, delete_files: bool = True

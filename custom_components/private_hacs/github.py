@@ -79,6 +79,13 @@ class GitHubClient:
         except GitHubNotFoundError:
             return None
 
+    async def list_branches(self, full_name: str) -> list[str]:
+        """Branch names, the first hundred."""
+        data = await self._get_json(
+            f"{GITHUB_API_BASE}/repos/{full_name}/branches?per_page=100"
+        )
+        return [branch["name"] for branch in data if isinstance(branch, dict)]
+
     async def get_commit_sha(self, full_name: str, ref: str) -> str:
         """Resolve a branch, tag or commit to a full commit SHA."""
         data = await self._get_json(

@@ -290,6 +290,8 @@ class PrivateHacsOptionsFlow(OptionsFlow):
             action = user_input["action"]
             installed = False
             try:
+                if action == "change_ref":
+                    return await self.async_step_change_ref()
                 if action == "install_or_update":
                     installed = await manager.install_or_update(full_name)
                 elif action == "remove":
@@ -317,6 +319,10 @@ class PrivateHacsOptionsFlow(OptionsFlow):
                                 label="Install / update",
                             ),
                             SelectOptionDict(
+                                value="change_ref",
+                                label="Switch branch / tag / commit",
+                            ),
+                            SelectOptionDict(
                                 value="remove",
                                 label="Remove (delete files + stop tracking)",
                             ),
@@ -332,6 +338,83 @@ class PrivateHacsOptionsFlow(OptionsFlow):
             errors=errors,
             description_placeholders={
                 "repo": title_label,
+                "detail": getattr(self, "_error_detail", ""),
+            },
+        )
+
+    async def async_step_change_ref(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Track another branch (or tag, commit, release) of the repository."""
+        errors: dict[str, str] = {}
+        manager = get_manager(self.hass, self.config_entry.entry_id)
+        full_name: str = self._selected_full_name
+        repo = manager.store.get(full_name)
+        if repo is None:
+            return self.async_abort(reason="no_repositories")
+
+        if user_input is not None:
+            try:
+                repo = await manager.set_ref(
+                    full_name, user_input[CONF_REF_TYPE], user_input.get(CONF_REF)
+                )
+                installed = (
+                    await manager.install_or_update(full_name)
+                    if user_input.get("install_now", True)
+                    else False
+                )
+            except HomeAssistantError as err:
+                errors["base"] = "change_ref_failed"
+                self._error_detail = str(err)
+            else:
+                if installed:
+                    self._installed_repo_name = full_name
+                    return await self.async_step_installed_confirmation()
+                return self.async_abort(
+                    reason=(
+                        "ref_changed"
+                        if user_input.get("install_now", True)
+                        else "ref_changed_pending"
+                    ),
+                    description_placeholders={"repo": _repo_label(repo)},
+                )
+
+        try:
+            branches = await manager.client.list_branches(full_name)
+        except GitHubError as err:
+            _LOGGER.debug("Could not list branches of %s: %s", full_name, err)
+            branches = []
+        if repo.ref and repo.ref not in branches:
+            branches.insert(0, repo.ref)
+        schema = vol.Schema(
+            {
+                vol.Required(CONF_REF_TYPE, default=repo.ref_type): SelectSelector(
+                    SelectSelectorConfig(
+                        options=[
+                            SelectOptionDict(value=v, label=v)
+                            for v in VALID_REF_TYPES
+                        ],
+                        mode=SelectSelectorMode.DROPDOWN,
+                    )
+                ),
+                vol.Optional(
+                    CONF_REF, description={"suggested_value": repo.ref}
+                ): SelectSelector(
+                    SelectSelectorConfig(
+                        options=branches,
+                        custom_value=True,
+                        mode=SelectSelectorMode.DROPDOWN,
+                    )
+                ),
+                vol.Optional("install_now", default=True): bool,
+            }
+        )
+        return self.async_show_form(
+            step_id="change_ref",
+            data_schema=schema,
+            errors=errors,
+            description_placeholders={
+                "repo": _repo_label(repo),
                 "detail": getattr(self, "_error_detail", ""),
             },
         )

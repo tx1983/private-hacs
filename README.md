@@ -105,6 +105,10 @@ lets you pick a tracked repo and:
   overwrite the installed files. This is also how you pick up a new release: push to the
   upstream repo, then click here. Restart Home Assistant afterwards to load
   the new code.
+- **Switch branch / tag / commit** — track another ref of the same repo. Pick a
+  branch from the list GitHub returns or type a tag or commit; with
+  **Install now** its files are installed at once (restart afterwards),
+  otherwise the update entity offers them.
 - **Remove** — delete the integration from `custom_components/` and stop
   tracking it.
 

@@ -75,6 +75,15 @@
         "data": {
           "github_token": "GitHub token"
         }
+      },
+      "change_ref": {
+        "title": "Switch branch: {repo}",
+        "description": "Pick a branch from the list or type a tag or commit. With **Install now** the files of the new ref are written to `custom_components/`; restart Home Assistant afterwards. Without it the update entity offers them.\n\n{detail}",
+        "data": {
+          "ref_type": "Track by",
+          "ref": "Branch / tag / commit",
+          "install_now": "Install now"
+        }
       }
     },
     "error": {
@@ -82,11 +91,14 @@
       "cannot_connect": "Could not reach GitHub.",
       "add_failed": "Could not add the repository: {detail}",
       "install_failed": "Repository was added but install failed: {detail}",
-      "action_failed": "Action failed: {detail}"
+      "action_failed": "Action failed: {detail}",
+      "change_ref_failed": "Could not switch: {detail}"
     },
     "abort": {
       "no_repositories": "No repositories are tracked yet. Add one first.",
-      "up_to_date": "This repository is already up to date. Nothing was installed."
+      "up_to_date": "This repository is already up to date. Nothing was installed.",
+      "ref_changed": "Now tracking {repo}. Its files are already installed, nothing to restart.",
+      "ref_changed_pending": "Now tracking {repo}. The update entity will offer its files."
     }
   },
   "services": {
