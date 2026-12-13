@@ -123,6 +123,18 @@
     "token_unencrypted": {
       "title": "Токен GitHub хранится в открытом виде",
       "description": "Private HACS не смог получить ключ шифрования, привязанный к машине, поэтому токен GitHub хранится открытым текстом в `/config/.storage/core.config_entries`. Его может прочитать любой, у кого есть резервная копия Home Assistant или копия `/config`.\n\nКлюч вычисляется из `/etc/machine-id` хоста, который доступен только на Home Assistant OS и других установках с Supervisor. В обычном контейнере этот файл зашит в образ и одинаков у всех, поэтому он не используется.\n\nВсё продолжает работать. Чтобы уменьшить ущерб от утечки, используйте fine-grained токен с доступом только на чтение и только к нужным репозиториям, а резервные копии защитите паролем."
+    },
+    "pending_restart": {
+      "title": "Нужен перезапуск: {integration}",
+      "fix_flow": {
+        "step": {
+          "init": {
+            "title": "Перезапустить Home Assistant?",
+            "description": "**{repo}** установлен в `custom_components/{integration}/` (версия: `{version}`). Файлы на диске, но ещё не активны.\n\nНажмите **Подтвердить**, чтобы перезапустить Home Assistant сейчас."
+          }
+        }
+      },
+      "description": "**{repo}** установлен в `custom_components/{integration}/` (версия: `{version}`). Перезапустите Home Assistant, чтобы новая версия загрузилась."
     }
   }
 }

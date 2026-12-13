@@ -12,6 +12,7 @@ from homeassistant.components import persistent_notification
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers import issue_registry as ir
 
 from .const import (
     DOMAIN,
@@ -298,17 +299,19 @@ class PrivateHacsManager:
         version_label = repo.installed_version or (
             repo.installed_sha[:7] if repo.installed_sha else "?"
         )
-        persistent_notification.async_create(
+        ir.async_create_issue(
             self.hass,
-            (
-                f"**{repo.full_name}** has been installed as "
-                f"`custom_components/{integration_name}/` "
-                f"(version: `{version_label}`).\n\n"
-                "**Restart Home Assistant** to load the new integration. "
-                "Until you restart, the files are on disk but not yet active."
-            ),
-            title=f"Private HACS: {integration_name} ready",
-            notification_id=f"{DOMAIN}_pending_restart_{integration_name}",
+            DOMAIN,
+            f"pending_restart_{integration_name}",
+            is_fixable=True,
+            is_persistent=True,
+            severity=ir.IssueSeverity.WARNING,
+            translation_key="pending_restart",
+            translation_placeholders={
+                "repo": repo.full_name,
+                "integration": integration_name,
+                "version": version_label,
+            },
         )
 
         return True

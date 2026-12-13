@@ -123,6 +123,18 @@
     "token_unencrypted": {
       "title": "GitHub token is stored unencrypted",
       "description": "Private HACS could not obtain a machine-bound encryption key, so the GitHub token is stored in plain text in `/config/.storage/core.config_entries`. Anyone with a Home Assistant backup or a copy of `/config` can read it.\n\nThe key is derived from the host's `/etc/machine-id`, which is only available on Home Assistant OS and other Supervisor-managed installations. In a plain container that file is part of the image and is the same for everyone, so it is not used.\n\nEverything keeps working. To limit the damage from a leak, use a fine-grained token with read-only access to only the repositories you need, and protect your backups with a password."
+    },
+    "pending_restart": {
+      "title": "Restart needed: {integration}",
+      "fix_flow": {
+        "step": {
+          "init": {
+            "title": "Restart Home Assistant?",
+            "description": "**{repo}** has been installed as `custom_components/{integration}/` (version: `{version}`). The files are on disk but not yet active.\n\nPress **Submit** to restart Home Assistant now."
+          }
+        }
+      },
+      "description": "**{repo}** has been installed as `custom_components/{integration}/` (version: `{version}`). Restart Home Assistant to load the new version."
     }
   }
 }
